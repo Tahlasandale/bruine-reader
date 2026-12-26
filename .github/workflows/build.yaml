@@ -1,0 +1,50 @@
+name: Build APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Les boucles WAV ne sont pas versionnées : on les régénère.
+      - name: Générer les sons d'ambiance
+        run: python3 tools/generate_sounds.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Dépendances
+        run: flutter pub get
+
+      - name: Analyse
+        run: flutter analyze
+
+      - name: Tests unitaires
+        run: flutter test
+
+      - name: Build APK debug
+        run: flutter build apk --debug
+
+      - name: Build APK release (non signé, clé debug)
+        run: flutter build apk --release
+
+      - name: Artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bruine-apk
+          path: |
+            build/app/outputs/flutter-apk/app-debug.apk
+            build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
