@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import '../models/document.dart';
 import 'mixer_screen.dart';
+import 'sleep_timer_sheet.dart';
 
 class ReaderScreen extends StatelessWidget {
   final ReadingDocument document;
@@ -136,6 +137,7 @@ class _Controls extends StatelessWidget {
                 tooltip: 'Phrase suivante',
                 onPressed: audioHandler.skipToNext,
               ),
+              const SleepTimerButton(),
             ],
           );
         },

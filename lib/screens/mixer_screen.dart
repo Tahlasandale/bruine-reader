@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../models/ambient_sound.dart';
+import '../services/sleep_timer.dart';
+import 'sleep_timer_sheet.dart';
 
 class MixerScreen extends StatefulWidget {
   const MixerScreen({super.key});
@@ -42,6 +44,25 @@ class _MixerScreenState extends State<MixerScreen> {
               'et l\'ambiance ensemble.',
             ),
           ),
+          StreamBuilder<Duration?>(
+            stream: audioHandler.sleepTimerStream,
+            initialData: audioHandler.sleepTimerRemaining,
+            builder: (context, snapshot) {
+              final remaining = snapshot.data;
+              return ListTile(
+                leading: const Icon(Icons.bedtime),
+                title: const Text('Minuteur de sommeil'),
+                subtitle: Text(
+                  remaining == null
+                      ? 'Désactivé'
+                      : 'Arrêt dans ${formatRemaining(remaining)}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showSleepTimerSheet(context),
+              );
+            },
+          ),
+          const Divider(),
           for (final sound in ambientCatalog)
             ListTile(
               title: Text(sound.label),

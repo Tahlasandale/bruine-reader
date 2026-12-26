@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/ambient_sound.dart';
 import '../models/document.dart';
+import 'sleep_timer.dart';
 
 /// Handler unique : possède le TTS et les lecteurs d'ambiance.
 /// play()/pause() agissent sur les deux ensemble, c'est la synchronisation
@@ -27,6 +28,50 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
   ReadingPosition get position => _position;
   ReadingDocument? get document => _document;
   bool get isPlaying => _playing;
+
+  // --- Minuteur de sommeil ---
+
+  /// Fondu des ambiances sur les dernières secondes avant l'arrêt.
+  static const _fadeWindow = Duration(seconds: 10);
+
+  late final SleepTimer _sleepTimer = SleepTimer(
+    onExpire: _onSleepTimerExpire,
+    onTick: _onSleepTimerTick,
+  );
+
+  Stream<Duration?> get sleepTimerStream => _sleepTimer.stream;
+  Duration? get sleepTimerRemaining => _sleepTimer.remaining;
+
+  /// Arme le minuteur ; null ou durée nulle = désactivé.
+  void setSleepTimer(Duration? duration) {
+    if (duration == null || duration <= Duration.zero) {
+      _sleepTimer.cancel();
+      _restoreAmbientVolumes();
+    } else {
+      _restoreAmbientVolumes();
+      _sleepTimer.start(duration);
+    }
+  }
+
+  void _onSleepTimerTick(Duration remaining) {
+    if (remaining > _fadeWindow) return;
+    final factor = remaining.inMilliseconds / _fadeWindow.inMilliseconds;
+    for (final entry in _ambientPlayers.entries) {
+      entry.value.setVolume(ambientVolume(entry.key) * factor);
+    }
+  }
+
+  Future<void> _onSleepTimerExpire() async {
+    // Arrêt net propre de la voix et des ambiances, comme pause().
+    await pause();
+    _restoreAmbientVolumes();
+  }
+
+  void _restoreAmbientVolumes() {
+    for (final entry in _ambientPlayers.entries) {
+      entry.value.setVolume(ambientVolume(entry.key));
+    }
+  }
 
   Future<void> init() async {
     await _tts.setLanguage('fr-FR');
