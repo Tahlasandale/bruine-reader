@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône Bruine : goutte de pluie sur fond ardoise, 100 % vectoriel
+     (aucun PNG dans le dépôt). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fond -->
+    <path
+        android:fillColor="#263238"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Traits de pluie -->
+    <path
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M24,18l-4,10 M84,18l-4,10 M30,84l-4,10 M82,84l-4,10" />
+    <!-- Goutte -->
+    <path
+        android:fillColor="#81D4FA"
+        android:pathData="M54,20 C54,20 33,47 33,63 a21,21 0 1,0 42,0 C75,47 54,20 54,20 Z" />
+    <!-- Reflet -->
+    <path
+        android:fillColor="#E1F5FE"
+        android:pathData="M45,58 a9,13 0 1,0 6,20 a11,15 0 1,1 -6,-20 Z" />
+</vector>
