@@ -129,8 +129,18 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  /// Applique la voix choisie, ou la langue française par défaut.
+  /// (Régression du 27 décembre 2026 : cette méthode s'appelait
+  /// elle-même, init() ne rendait jamais la main, écran noir.)
   Future<void> _applyVoice(AppSettings settings) async {
-    await _applyVoice(settings);
+    if (settings.voiceName != null) {
+      await _tts.setVoice({
+        'name': settings.voiceName!,
+        'locale': settings.voiceLocale ?? 'fr-FR',
+      });
+    } else {
+      await _tts.setLanguage('fr-FR');
+    }
   }
 
   /// Échantillon pour tester voix/pitch/vitesse/volume. Avec [voice],
@@ -157,10 +167,21 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  /// Initialisation tolérante : chaque étape est bornée par un timeout
+  /// et isolée, une restauration qui échoue ou pend ne doit jamais
+  /// empêcher l'app de démarrer (écran noir du 27 décembre 2026).
   Future<void> init() async {
-    await _tts.awaitSpeakCompletion(true);
-    await applySettings(await _settingsStore.load());
-    await _restoreAmbient();
+    Future<void> guard(Future<void> step) async {
+      try {
+        await step.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+
+    await guard(_tts.awaitSpeakCompletion(true));
+    await guard(
+      _settingsStore.load().then((settings) => applySettings(settings)),
+    );
+    await guard(_restoreAmbient());
     _tts.setCompletionHandler(_onUtteranceComplete);
     _broadcastState();
   }

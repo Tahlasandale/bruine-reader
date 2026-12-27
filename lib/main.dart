@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,16 +10,44 @@ late final BruineAudioHandler audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  audioHandler = await AudioService.init(
-    builder: () => BruineAudioHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'fr.bruine.reader.channel.audio',
-      androidNotificationChannelName: 'Lecture Bruine',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
+
+  // Filet de sécurité démarrage (écran noir du 27 décembre 2026) :
+  // quoi qu'il arrive côté audio, l'accueil doit s'afficher.
+  // Une erreur de widget donne un écran lisible, pas un écran noir.
+  ErrorWidget.builder = (details) => Material(
+    color: const Color(0xFF0E130F),
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          'Bruine a rencontré un problème d\'affichage.\n\n'
+          '${details.exception}',
+          style: const TextStyle(color: Color(0xFFE8EDE9)),
+        ),
+      ),
     ),
   );
-  await audioHandler.init();
+
+  try {
+    audioHandler = await AudioService.init(
+      builder: () => BruineAudioHandler(),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'fr.bruine.reader.channel.audio',
+        androidNotificationChannelName: 'Lecture Bruine',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+      ),
+    ).timeout(const Duration(seconds: 8));
+  } catch (_) {
+    // Repli : handler plain, lecture sans service d'arrière-plan,
+    // mais l'app démarre.
+    audioHandler = BruineAudioHandler();
+  }
+
+  // Restauration réglages/ambiance en arrière-plan : jamais bloquante
+  // pour le premier frame.
+  unawaited(audioHandler.init().catchError((_) {}));
+
   runApp(const BruineApp());
 }
 

@@ -29,7 +29,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _reload() async {
-    final entries = await _store.load();
+    // Bibliothèque illisible = accueil vide, jamais un chargement éternel.
+    var entries = <LibraryEntry>[];
+    try {
+      entries = await _store.load().timeout(const Duration(seconds: 5));
+    } catch (_) {}
     if (mounted) {
       setState(() {
         _library = entries;
