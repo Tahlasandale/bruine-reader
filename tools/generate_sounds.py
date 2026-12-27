@@ -93,10 +93,54 @@ def add_burst(samples, start, length, fn):
 # ---------------------------------------------------------------- recettes
 
 def make_rain(rng, n):
-    body = lowpass(white(rng, n), 0.55)
-    hiss = highpass(white(rng, n), 0.92)
-    out = [0.9 * a + 0.25 * b for a, b in zip(body, hiss)]
-    return lfo_gain(out, cycles=2, depth=0.25)
+    """Pluie convaincante : fond rose sourd (pas de blanc brut, qui sonne
+    comme un souffle), crépitement dense de gouttes discrètes par-dessus,
+    quelques gouttes proches plus nettes, intensité qui respire lentement.
+    """
+    # Fond : bruit rose passe-bas, grave et mat, comme la pluie lointaine.
+    body = lowpass(pinkish(rng, n), 0.82)
+    out = [1.6 * x for x in body]
+    # Voile aigu très atténué, juste de l'air, pas du souffle blanc.
+    veil = lowpass(highpass(white(rng, n), 0.90), 0.65)
+    out = [a + 0.05 * b for a, b in zip(out, veil)]
+
+    # Gouttes : milliers d'impacts brefs à décroissance exponentielle,
+    # amplitudes et durées variées ; c'est ce grain qui fait « pluie ».
+    drops = int(n / SAMPLE_RATE * 140)  # ~140 impacts/seconde
+    for _ in range(drops):
+        start = rng.randrange(0, n - SAMPLE_RATE // 10)
+        length = int(rng.uniform(0.003, 0.014) * SAMPLE_RATE)
+        amp = rng.uniform(0.02, 0.16) * rng.choice((-1.0, 1.0))
+        tau = rng.uniform(0.001, 0.004)
+        # Bruit pré-généré : rng dans la closure serait réévalué par
+        # échantillon de façon non reproductible d'un appel à l'autre.
+        noise = [rng.uniform(-1.0, 1.0) for _ in range(length)]
+
+        def drop(t, amp=amp, tau=tau, noise=noise):
+            k = min(int(t * SAMPLE_RATE), len(noise) - 1)
+            return amp * math.exp(-t / tau) * noise[k]
+
+        add_burst(out, start, length, drop)
+
+    # Gouttes proches occasionnelles : petit « plip » sinusoïdal descendant.
+    for _ in range(int(n / SAMPLE_RATE * 2)):
+        start = rng.randrange(SAMPLE_RATE // 2, n - SAMPLE_RATE // 2)
+        f0 = rng.uniform(900.0, 1900.0)
+        length = int(rng.uniform(0.03, 0.08) * SAMPLE_RATE)
+        amp = rng.uniform(0.015, 0.05)
+        tau = rng.uniform(0.012, 0.03)
+
+        def plip(t, f0=f0, amp=amp, tau=tau):
+            freq = f0 * (1.0 - 0.35 * min(1.0, t / 0.05))
+            return amp * math.exp(-t / tau) * math.sin(
+                2.0 * math.pi * freq * t)
+
+        add_burst(out, start, length, plip)
+
+    # Respiration lente : averses qui montent et retombent.
+    out = lfo_gain(out, cycles=2, depth=0.35)
+    out = lfo_gain(out, cycles=5, depth=0.15, phase=0.9)
+    return out
 
 
 def make_waves(rng, n):

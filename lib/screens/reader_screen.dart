@@ -5,6 +5,7 @@ import '../main.dart';
 import '../models/document.dart';
 import 'mixer_screen.dart';
 import 'sleep_timer_sheet.dart';
+import 'settings_screen.dart';
 
 class ReaderScreen extends StatelessWidget {
   final ReadingDocument document;
@@ -16,6 +17,14 @@ class ReaderScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(document.title, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: 'Paramètres',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.graphic_eq),
             tooltip: 'Ambiance',

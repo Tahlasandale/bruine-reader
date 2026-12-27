@@ -38,13 +38,31 @@ aux extrémités. Les WAV sont dans `.gitignore` ; la CI lance le script
 avant le build, et en local il faut le lancer une fois avant
 `flutter run`.
 
-Pour de vraies boucles, toujours possible en local : récupérer les sons de
-[Moodist](https://github.com/remvze/moodist) (84 sons, code MIT, sons
-Pixabay/CC0 — **vérifier la licence de chaque fichier**), les convertir en
-WAV sans couture audible sous les mêmes noms (`rain.wav`, `waves.wav`…)
-dans `assets/sounds/`. Elles resteront hors du dépôt ; pour les embarquer
-dans l'APK de CI, il faudrait les héberger ailleurs et les télécharger
-dans le workflow.
+## Boucles Moodist téléchargées dans l'app
+
+Depuis l'écran **Ambiance**, le bouton « Télécharger les boucles
+Moodist » récupère les 8 vraies boucles correspondantes depuis le dépôt
+public [remvze/moodist](https://github.com/remvze/moodist) (fichiers
+`public/sounds/…`, via raw.githubusercontent.com), les stocke dans le
+dossier documents de l'app et les utilise ensuite hors ligne. Sans
+réseau ou en cas d'échec, l'app retombe sur les boucles générées
+embarquées. Correspondances : pluie → `rain/light-rain.mp3`, vagues →
+`nature/waves.mp3`, forêt → `nature/jungle.mp3`, feu →
+`nature/campfire.mp3`, vent → `nature/wind.mp3`, café →
+`places/cafe.mp3`, nuit → `animals/crickets.mp3`, train →
+`transport/inside-a-train.mp3`.
+
+## Crédits et licences
+
+- [Moodist](https://github.com/remvze/moodist) : code sous licence MIT,
+  direction visuelle de l'écran Ambiance inspirée de la sienne (fond
+  sombre apaisé, cartes épurées) ; aucun asset, image ou icône repris.
+- Sons Moodist : sources tierces, licence **Pixabay Content License**
+  pour les uns, **CC0** pour les autres, selon le fichier (voir la
+  section « Third-Party Assets » du README de Moodist) ; vérifier la
+  licence de chaque fichier avant toute redistribution. Bruine ne les
+  redistribue pas : l'app les télécharge depuis le dépôt d'origine, pour
+  l'usage personnel de l'utilisateur.
 
 ## Limites connues (MVP)
 

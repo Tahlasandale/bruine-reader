@@ -6,6 +6,8 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/ambient_sound.dart';
 import '../models/document.dart';
+import 'app_settings.dart';
+import 'moodist_sounds.dart';
 import 'sleep_timer.dart';
 
 /// Handler unique : possède le TTS et les lecteurs d'ambiance.
@@ -53,12 +55,14 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  /// Facteur du fondu du minuteur (1 hors fondu), combiné au volume
+  /// global et aux volumes individuels du mixeur.
+  double _fadeFactor = 1.0;
+
   void _onSleepTimerTick(Duration remaining) {
     if (remaining > _fadeWindow) return;
-    final factor = remaining.inMilliseconds / _fadeWindow.inMilliseconds;
-    for (final entry in _ambientPlayers.entries) {
-      entry.value.setVolume(ambientVolume(entry.key) * factor);
-    }
+    _fadeFactor = remaining.inMilliseconds / _fadeWindow.inMilliseconds;
+    _applyAmbientVolumes();
   }
 
   Future<void> _onSleepTimerExpire() async {
@@ -68,15 +72,69 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _restoreAmbientVolumes() {
+    _fadeFactor = 1.0;
+    _applyAmbientVolumes();
+  }
+
+  /// Volume effectif d'une boucle : individuel × global × fondu minuteur.
+  double _effectiveAmbientVolume(String soundId) =>
+      ambientVolume(soundId) * _settings.globalVolume * _fadeFactor;
+
+  void _applyAmbientVolumes() {
     for (final entry in _ambientPlayers.entries) {
-      entry.value.setVolume(ambientVolume(entry.key));
+      entry.value.setVolume(_effectiveAmbientVolume(entry.key));
     }
   }
 
+  // --- Réglages ---
+
+  final SettingsStore _settingsStore = SettingsStore();
+  AppSettings _settings = const AppSettings();
+  AppSettings get settings => _settings;
+
+  /// Applique (et persiste) les réglages : volume/pitch/vitesse/voix TTS,
+  /// volume global sur les ambiances sans toucher aux volumes du mixeur.
+  Future<void> applySettings(AppSettings settings) async {
+    _settings = settings;
+    await _tts.setVolume(settings.globalVolume);
+    await _tts.setPitch(settings.pitch);
+    await _tts.setSpeechRate(settings.speechRate);
+    if (settings.voiceName != null) {
+      await _tts.setVoice({
+        'name': settings.voiceName!,
+        'locale': settings.voiceLocale ?? 'fr-FR',
+      });
+    } else {
+      await _tts.setLanguage('fr-FR');
+    }
+    _applyAmbientVolumes();
+    await _settingsStore.save(settings);
+  }
+
+  /// Voix système disponibles, françaises d'abord.
+  Future<List<VoiceOption>> availableVoices() async {
+    try {
+      return VoiceOption.parseList(await _tts.getVoices);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Échantillon pour tester voix/pitch/vitesse/volume. Met la lecture
+  /// en pause d'abord si elle tournait.
+  Future<void> speakSample() async {
+    if (_playing) await pause();
+    _generation++;
+    await _tts.stop();
+    await _tts.speak(
+      'Bonjour, ceci est un échantillon de la voix de Bruine, '
+      'avec la pluie en fond.',
+    );
+  }
+
   Future<void> init() async {
-    await _tts.setLanguage('fr-FR');
-    await _tts.setSpeechRate(0.5);
     await _tts.awaitSpeakCompletion(true);
+    await applySettings(await _settingsStore.load());
     _tts.setCompletionHandler(_onUtteranceComplete);
     _broadcastState();
   }
@@ -207,21 +265,57 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
-  Future<void> setSpeechRate(double rate) => _tts.setSpeechRate(rate);
+  Future<void> setSpeechRate(double rate) =>
+      applySettings(_settings.copyWith(speechRate: rate));
 
   // --- Ambiance ---
 
   bool isAmbientActive(String soundId) => _ambientPlayers.containsKey(soundId);
   double ambientVolume(String soundId) => _ambientVolumes[soundId] ?? 0.5;
 
+  final MoodistSounds moodist = MoodistSounds();
+
+  /// Télécharge les boucles Moodist manquantes, puis recharge les sons
+  /// actifs pour basculer sur les vrais fichiers sans couper la lecture.
+  Future<MoodistDownloadResult> downloadMoodist({
+    void Function(int done, int total, String label)? onProgress,
+  }) async {
+    final result = await moodist.downloadAll(onProgress: onProgress);
+    if (result.downloaded > 0) {
+      for (final sound in ambientCatalog) {
+        if (!_ambientPlayers.containsKey(sound.id)) continue;
+        final player = _ambientPlayers[sound.id]!;
+        final wasPlaying = player.playing;
+        await _loadAmbientSource(player, sound);
+        await player.setVolume(_effectiveAmbientVolume(sound.id));
+        if (wasPlaying) await player.play();
+      }
+    }
+    return result;
+  }
+
+  /// Source d'une boucle : fichier Moodist téléchargé si présent,
+  /// sinon boucle générée embarquée (repli hors ligne).
+  Future<void> _loadAmbientSource(
+    AudioPlayer player,
+    AmbientSound sound,
+  ) async {
+    final cached = await moodist.cachedFile(sound);
+    if (cached != null) {
+      await player.setFilePath(cached.path);
+    } else {
+      await player.setAsset(sound.assetPath);
+    }
+    await player.setLoopMode(LoopMode.one);
+  }
+
   /// Active/désactive une boucle. Lève si l'asset est absent, l'UI affiche.
   Future<void> setAmbient(AmbientSound sound, bool active) async {
     if (active) {
       if (_ambientPlayers.containsKey(sound.id)) return;
       final player = AudioPlayer();
-      await player.setAsset(sound.assetPath);
-      await player.setLoopMode(LoopMode.one);
-      await player.setVolume(ambientVolume(sound.id));
+      await _loadAmbientSource(player, sound);
+      await player.setVolume(_effectiveAmbientVolume(sound.id));
       _ambientPlayers[sound.id] = player;
       if (_playing) await player.play();
     } else {
@@ -233,7 +327,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> setAmbientVolume(String soundId, double volume) async {
     _ambientVolumes[soundId] = volume;
-    await _ambientPlayers[soundId]?.setVolume(volume);
+    await _ambientPlayers[soundId]?.setVolume(_effectiveAmbientVolume(soundId));
   }
 
   Future<void> _playAmbient() async {

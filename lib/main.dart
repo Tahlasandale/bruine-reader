@@ -28,12 +28,40 @@ class BruineApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Bruine',
+      // Direction visuelle inspirée de Moodist (open source, MIT) :
+      // fond sombre apaisé, cartes épurées, accent doux. Aucun asset repris.
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3E5C50),
+          seedColor: const Color(0xFF7FB69E),
           brightness: Brightness.dark,
-        ),
+        ).copyWith(surface: const Color(0xFF121815)),
+        scaffoldBackgroundColor: const Color(0xFF0E130F),
         useMaterial3: true,
+        cardTheme: CardThemeData(
+          color: const Color(0xFF182019),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFF263129)),
+          ),
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          ),
+        ),
+        sliderTheme: const SliderThemeData(
+          trackHeight: 3,
+          thumbShape: RoundSliderThumbShape(enabledThumbRadius: 8),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+        ),
       ),
       home: const HomeScreen(),
     );
