@@ -91,6 +91,43 @@ void main() {
     );
   });
 
+  test('progression affichée sur l\'accueil, exacte par chapitre', () async {
+    final store = LibraryStore(root: tmp);
+    final e = await store.addEpub(Uint8List.fromList([7]), fakeDoc('Livre'));
+    expect(e.chapterSentenceCounts, [2, 1]);
+    expect(e.progress, 0);
+    await store.savePosition(e.id, const ReadingPosition(1, 0));
+    final reloaded = (await LibraryStore(root: tmp).load()).single;
+    expect(reloaded.progress, closeTo(2 / 3, 1e-9));
+  });
+
+  test('position invalide restaurée : repli propre, pas de crash', () async {
+    final dir = Directory('${tmp.path}/bruine_library');
+    await dir.create(recursive: true);
+    await File('${dir.path}/library.json').writeAsString(
+      jsonEncode({
+        'schemaVersion': 1,
+        'entries': [
+          {
+            'id': 'abc',
+            'title': 'Note',
+            'kind': 'text',
+            'text': 'Une phrase. Une autre.',
+            'chapterCount': 1,
+            'sentenceCount': 2,
+            'chapterIndex': 42,
+            'sentenceIndex': 999,
+          },
+        ],
+      }),
+    );
+    final store = LibraryStore(root: tmp);
+    final entry = (await store.load()).single;
+    final doc = await store.open(entry);
+    // Le livre a changé / position hors bornes : clampé à la dernière phrase.
+    expect(doc.clampPosition(entry.position), const ReadingPosition(0, 1));
+  });
+
   group('ReadingDocument', () {
     test('clampPosition borne une position restaurée', () {
       final doc = fakeDoc('Livre');

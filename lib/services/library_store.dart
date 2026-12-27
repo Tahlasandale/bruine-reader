@@ -20,6 +20,7 @@ class LibraryEntry {
     this.text,
     required this.chapterCount,
     required this.sentenceCount,
+    this.chapterSentenceCounts = const [],
     this.position = const ReadingPosition(0, 0),
     required this.addedAtMillis,
   });
@@ -41,11 +42,34 @@ class LibraryEntry {
 
   final int chapterCount;
   final int sentenceCount;
+
+  /// Phrases par chapitre, pour afficher la progression exacte sur
+  /// l'écran d'accueil sans rouvrir le livre.
+  final List<int> chapterSentenceCounts;
   final ReadingPosition position;
   final int addedAtMillis;
 
   bool get hasStarted =>
       position.chapterIndex > 0 || position.sentenceIndex > 0;
+
+  /// Progression 0..1 à la position sauvegardée. Exacte si les comptes
+  /// par chapitre sont connus, sinon estimation par chapitre.
+  double get progress {
+    if (sentenceCount <= 0) return 0;
+    if (chapterSentenceCounts.isNotEmpty) {
+      var done = position.sentenceIndex;
+      for (
+        var i = 0;
+        i < position.chapterIndex && i < chapterSentenceCounts.length;
+        i++
+      ) {
+        done += chapterSentenceCounts[i];
+      }
+      return (done / sentenceCount).clamp(0.0, 1.0);
+    }
+    if (chapterCount <= 0) return 0;
+    return (position.chapterIndex / chapterCount).clamp(0.0, 1.0);
+  }
 
   LibraryEntry copyWith({ReadingPosition? position}) => LibraryEntry(
     id: id,
@@ -56,6 +80,7 @@ class LibraryEntry {
     text: text,
     chapterCount: chapterCount,
     sentenceCount: sentenceCount,
+    chapterSentenceCounts: chapterSentenceCounts,
     position: position ?? this.position,
     addedAtMillis: addedAtMillis,
   );
@@ -69,6 +94,7 @@ class LibraryEntry {
     'text': text,
     'chapterCount': chapterCount,
     'sentenceCount': sentenceCount,
+    'chapterSentenceCounts': chapterSentenceCounts,
     'chapterIndex': position.chapterIndex,
     'sentenceIndex': position.sentenceIndex,
     'addedAtMillis': addedAtMillis,
@@ -94,6 +120,12 @@ class LibraryEntry {
       text: raw['text'] is String ? raw['text'] as String : null,
       chapterCount: asInt(raw['chapterCount']),
       sentenceCount: asInt(raw['sentenceCount']),
+      chapterSentenceCounts: raw['chapterSentenceCounts'] is List
+          ? [
+              for (final v in raw['chapterSentenceCounts'] as List)
+                v is num ? v.toInt() : 0,
+            ]
+          : const [],
       position: ReadingPosition(
         asInt(raw['chapterIndex']).clamp(0, 1 << 30),
         asInt(raw['sentenceIndex']).clamp(0, 1 << 30),
@@ -198,6 +230,7 @@ class LibraryStore {
       fileName: fileName,
       chapterCount: doc.chapters.length,
       sentenceCount: doc.sentenceCount,
+      chapterSentenceCounts: [for (final c in doc.chapters) c.sentences.length],
       addedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
     _entriesCache = [entry, ...entries];
@@ -219,6 +252,7 @@ class LibraryStore {
       text: text,
       chapterCount: doc.chapters.length,
       sentenceCount: doc.sentenceCount,
+      chapterSentenceCounts: [for (final c in doc.chapters) c.sentences.length],
       addedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
     _entriesCache = [entry, ...entries];
