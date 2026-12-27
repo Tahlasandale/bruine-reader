@@ -5,6 +5,8 @@ import '../services/app_settings.dart';
 
 /// Paramètres : volume global, pitch, vitesse, voix système.
 /// Chaque changement s'applique et se persiste immédiatement.
+/// Les voix se filtrent par langue et s'écoutent ligne par ligne,
+/// sans avoir à les sélectionner d'abord.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -15,20 +17,38 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late AppSettings _settings = audioHandler.settings;
   late final Future<List<VoiceOption>> _voices = audioHandler.availableVoices();
-  bool _previewing = false;
+
+  /// Filtre de langue ; initialisé au premier chargement des voix
+  /// (français si disponible, sinon toutes).
+  String? _languageFilter;
+  bool _filterInitialized = false;
+
+  /// Nom de la voix en cours d'écoute ('' = voix par défaut), null sinon.
+  String? _previewingVoice;
 
   Future<void> _update(AppSettings settings) async {
     setState(() => _settings = settings);
     await audioHandler.applySettings(settings);
   }
 
-  Future<void> _preview() async {
-    setState(() => _previewing = true);
+  Future<void> _preview(VoiceOption? voice) async {
+    setState(() => _previewingVoice = voice?.name ?? '');
     try {
-      await audioHandler.speakSample();
+      await audioHandler.speakSample(voice: voice);
     } finally {
-      if (mounted) setState(() => _previewing = false);
+      if (mounted && _previewingVoice == (voice?.name ?? '')) {
+        setState(() => _previewingVoice = null);
+      }
     }
+  }
+
+  Widget _previewButton(VoiceOption? voice) {
+    final previewing = _previewingVoice == (voice?.name ?? '');
+    return IconButton(
+      icon: Icon(previewing ? Icons.volume_up : Icons.play_circle_outline),
+      tooltip: 'Écouter cette voix',
+      onPressed: () => _preview(voice),
+    );
   }
 
   Widget _slider({
@@ -50,6 +70,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
         max: max,
         onChanged: onChanged,
       ),
+    );
+  }
+
+  Widget _voiceSection(List<VoiceOption> voices) {
+    if (!_filterInitialized) {
+      _filterInitialized = true;
+      _languageFilter = VoiceOption.defaultLanguageFilter(voices);
+    }
+    final languages = VoiceOption.languagesOf(voices);
+    final visible = VoiceOption.filterByLanguage(voices, _languageFilter);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: Text('Toutes (${voices.length})'),
+                selected: _languageFilter == null,
+                onSelected: (_) => setState(() => _languageFilter = null),
+              ),
+              for (final language in languages) ...[
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(
+                    '${VoiceOption.languageLabel(language)} '
+                    '(${voices.where((v) => v.language == language).length})',
+                  ),
+                  selected: _languageFilter == language,
+                  onSelected: (_) => setState(() => _languageFilter = language),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        RadioGroup<String?>(
+          groupValue: _settings.voiceName,
+          onChanged: (name) {
+            if (name == null) {
+              _update(_settings.copyWith(clearVoice: true));
+            } else {
+              final voice = voices.firstWhere((v) => v.name == name);
+              _update(
+                _settings.copyWith(
+                  voiceName: voice.name,
+                  voiceLocale: voice.locale,
+                ),
+              );
+            }
+          },
+          child: Column(
+            children: [
+              RadioListTile<String?>(
+                title: const Text('Voix par défaut du moteur'),
+                value: null,
+                secondary: _previewButton(null),
+              ),
+              for (final voice in visible)
+                RadioListTile<String?>(
+                  title: Text(voice.name),
+                  subtitle: Text(voice.locale),
+                  value: voice.name,
+                  secondary: _previewButton(voice),
+                ),
+              if (visible.isEmpty)
+                const ListTile(title: Text('Aucune voix pour cette langue.')),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -85,25 +178,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             max: AppSettings.maxPitch,
             onChanged: (v) => _update(_settings.copyWith(pitch: v)),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: FilledButton.icon(
-              onPressed: _previewing ? null : _preview,
-              icon: const Icon(Icons.play_arrow),
-              label: Text(_previewing ? 'Lecture…' : 'Écouter un échantillon'),
-            ),
-          ),
           const Divider(),
           const ListTile(
             title: Text('Voix système'),
-            subtitle: Text('Voix françaises d\'abord.'),
-          ),
-          RadioGroup<String?>(
-            groupValue: _settings.voiceName,
-            onChanged: (_) => _update(_settings.copyWith(clearVoice: true)),
-            child: const RadioListTile<String?>(
-              title: Text('Voix par défaut du moteur'),
-              value: null,
+            subtitle: Text(
+              'Filtrez par langue, écoutez chaque voix avec le bouton '
+              'lecture, puis sélectionnez-la.',
             ),
           ),
           FutureBuilder<List<VoiceOption>>(
@@ -121,28 +201,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: Text('Aucune voix listée par le moteur TTS.'),
                 );
               }
-              return RadioGroup<String?>(
-                groupValue: _settings.voiceName,
-                onChanged: (name) {
-                  final voice = voices.firstWhere((v) => v.name == name);
-                  _update(
-                    _settings.copyWith(
-                      voiceName: voice.name,
-                      voiceLocale: voice.locale,
-                    ),
-                  );
-                },
-                child: Column(
-                  children: [
-                    for (final voice in voices)
-                      RadioListTile<String?>(
-                        title: Text(voice.name),
-                        subtitle: Text(voice.locale),
-                        value: voice.name,
-                      ),
-                  ],
-                ),
-              );
+              return _voiceSection(voices);
             },
           ),
           const Divider(),

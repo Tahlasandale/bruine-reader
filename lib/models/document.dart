@@ -40,14 +40,49 @@ class ReadingDocument {
   final String title;
   final String? author;
   final List<Chapter> chapters;
+
+  /// Id dans la bibliothèque persistée, si le document en vient.
+  /// Sert à enregistrer la position de lecture au fil de l'écoute.
+  final String? libraryId;
+
   const ReadingDocument({
     required this.title,
     this.author,
     required this.chapters,
+    this.libraryId,
   });
 
   int get sentenceCount =>
       chapters.fold(0, (sum, c) => sum + c.sentences.length);
+
+  ReadingDocument withLibraryId(String id) => ReadingDocument(
+    title: title,
+    author: author,
+    chapters: chapters,
+    libraryId: id,
+  );
+
+  /// Ramène une position (restaurée, peut-être d'une autre édition du
+  /// livre) dans les bornes réelles du document.
+  ReadingPosition clampPosition(ReadingPosition pos) {
+    if (chapters.isEmpty) return const ReadingPosition(0, 0);
+    final chapter = pos.chapterIndex.clamp(0, chapters.length - 1);
+    final count = chapters[chapter].sentences.length;
+    final sentence = count == 0 ? 0 : pos.sentenceIndex.clamp(0, count - 1);
+    return ReadingPosition(chapter, sentence);
+  }
+
+  /// Progression globale 0..1 à une position donnée.
+  double progressAt(ReadingPosition pos) {
+    final total = sentenceCount;
+    if (total == 0) return 0;
+    final clamped = clampPosition(pos);
+    var done = clamped.sentenceIndex;
+    for (var i = 0; i < clamped.chapterIndex; i++) {
+      done += chapters[i].sentences.length;
+    }
+    return (done / total).clamp(0.0, 1.0);
+  }
 }
 
 /// Position de lecture : l'unité de navigation et de reprise.

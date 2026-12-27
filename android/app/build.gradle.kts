@@ -29,11 +29,33 @@ android {
         versionName = flutter.versionName
     }
 
+    // Signature stable pour les mises à jour : si les variables
+    // d'environnement BRUINE_KEYSTORE_* sont présentes (CI, via secrets
+    // GitHub), l'APK release est signé avec cette clé fixe et peut
+    // s'installer par-dessus la version précédente sans perdre les
+    // données. Sans elles, repli sur la clé debug, régénérée à chaque
+    // machine/run CI : signature différente à chaque build, donc
+    // installation par-dessus impossible (désinstallation forcée,
+    // bibliothèque et réglages perdus).
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("BRUINE_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrEmpty()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("BRUINE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("BRUINE_KEY_ALIAS")
+                keyPassword = System.getenv("BRUINE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (System.getenv("BRUINE_KEYSTORE_PATH").isNullOrEmpty()) {
+                signingConfigs.getByName("debug")
+            } else {
+                signingConfigs.getByName("release")
+            }
         }
     }
 }

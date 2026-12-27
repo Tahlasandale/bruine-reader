@@ -1,5 +1,6 @@
 import 'package:bruine/services/app_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('AppSettings', () {
@@ -79,6 +80,92 @@ void main() {
     test('entrée non-liste = liste vide', () {
       expect(VoiceOption.parseList(null), isEmpty);
       expect(VoiceOption.parseList('x'), isEmpty);
+    });
+  });
+
+  group('filtre de langue des voix', () {
+    const voices = [
+      VoiceOption(name: 'fr-a', locale: 'fr-FR'),
+      VoiceOption(name: 'fr-b', locale: 'fr_CA'),
+      VoiceOption(name: 'en-a', locale: 'en-US'),
+      VoiceOption(name: 'de-a', locale: 'de-DE'),
+    ];
+
+    test('langue extraite de la locale', () {
+      expect(voices[0].language, 'fr');
+      expect(voices[1].language, 'fr');
+      expect(voices[1].isFrench, isTrue);
+    });
+
+    test('langues présentes, français d\'abord', () {
+      expect(VoiceOption.languagesOf(voices), ['fr', 'de', 'en']);
+    });
+
+    test('filtre français / toutes', () {
+      expect(VoiceOption.filterByLanguage(voices, 'fr').map((v) => v.name), [
+        'fr-a',
+        'fr-b',
+      ]);
+      expect(VoiceOption.filterByLanguage(voices, null).length, 4);
+      expect(VoiceOption.filterByLanguage(voices, 'es'), isEmpty);
+    });
+
+    test('défaut : français si disponible, sinon toutes', () {
+      expect(VoiceOption.defaultLanguageFilter(voices), 'fr');
+      expect(
+        VoiceOption.defaultLanguageFilter(const [
+          VoiceOption(name: 'en-a', locale: 'en-US'),
+        ]),
+        isNull,
+      );
+      expect(VoiceOption.defaultLanguageFilter(const []), isNull);
+    });
+
+    test('échantillon dans la langue de la voix', () {
+      expect(voices[0].sampleText, contains('Bonjour'));
+      expect(voices[2].sampleText, contains('Hello'));
+      expect(voices[3].sampleText, contains('Hallo'));
+    });
+  });
+
+  group('SettingsStore migration', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    test('ancien schéma sans version : valeurs relues', () async {
+      SharedPreferences.setMockInitialValues({
+        'bruine.settings.globalVolume': 0.6,
+        'bruine.settings.pitch': 1.3,
+        'bruine.settings.voiceName': 'fr-a',
+        'bruine.settings.voiceLocale': 'fr-FR',
+      });
+      final s = await SettingsStore().load();
+      expect(s.globalVolume, 0.6);
+      expect(s.pitch, 1.3);
+      expect(s.voiceName, 'fr-a');
+      expect(s.speechRate, AppSettings.defaultSpeechRate);
+    });
+
+    test('types corrompus : défauts, pas de crash', () async {
+      SharedPreferences.setMockInitialValues({
+        'bruine.settings.globalVolume': 'fort',
+        'bruine.settings.voiceName': 42,
+        'bruine.settings.schemaVersion': 99,
+      });
+      final s = await SettingsStore().load();
+      expect(s, const AppSettings());
+    });
+
+    test('save écrit la version du schéma et relit à l\'identique', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = SettingsStore();
+      final saved = const AppSettings().copyWith(globalVolume: 0.4, pitch: 0.9);
+      await store.save(saved);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getInt('bruine.settings.schemaVersion'),
+        SettingsStore.schemaVersion,
+      );
+      expect(await store.load(), saved);
     });
   });
 }

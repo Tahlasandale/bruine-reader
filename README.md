@@ -12,8 +12,9 @@ Spécification : [SPEC.md](SPEC.md).
 2. Onglet **Actions** → workflow **Build APK** → dernier run vert.
 3. Télécharger l'artefact **bruine-apk**, dézipper, installer
    `app-release.apk` sur le téléphone (autoriser l'installation depuis
-   cette source). L'APK release est signé avec la clé debug : parfait pour
-   un usage personnel, pas pour le Play Store.
+   cette source). Voir « Mises à jour sans casse » pour la signature :
+   sans clé stable, chaque build CI a une signature différente et
+   l'installation par-dessus la version précédente est refusée.
 
 La CI lance aussi `flutter analyze` et les tests unitaires à chaque push.
 
@@ -68,9 +69,63 @@ embarquées. Correspondances : pluie → `rain/light-rain.mp3`, vagues →
 
 - Pause = arrêt du TTS, reprise au début de la phrase (la pause Android
   dépend du moteur). Pas de surlignage mot à mot.
-- Bibliothèque non persistante : les livres importés vivent en mémoire,
-  pas de reprise de position entre lancements.
 - EPUB et texte collé seulement ; pas de PDF, pas d'article par URL.
 - Le découpage en phrases a des limites documentées dans SPEC.md.
 - Aucune voix embarquée : qualité = celle du moteur TTS du téléphone.
   Installer Sherpa-ONNX avec une voix Piper française améliore nettement.
+
+## Mises à jour sans casse
+
+Ce qui survit à une mise à jour de l'APK (installation par-dessus, même
+signature) : la bibliothèque (EPUB copiés dans le dossier documents de
+l'app, `bruine_library/`), la position de lecture de chaque livre, les
+réglages (schéma versionné, migration tolérante), l'ambiance active et
+ses volumes, les boucles Moodist téléchargées. Une désinstallation,
+elle, efface tout.
+
+Le point bloquant historique : l'APK release était signé avec la clé
+debug, régénérée à chaque run CI, donc signature différente à chaque
+build et installation par-dessus impossible. Le code sait maintenant
+signer avec une clé stable si les variables `BRUINE_KEYSTORE_PATH`,
+`BRUINE_KEYSTORE_PASSWORD`, `BRUINE_KEY_ALIAS` et `BRUINE_KEY_PASSWORD`
+sont présentes (voir `android/app/build.gradle.kts`). Il reste une
+action unique côté GitHub, à faire par le propriétaire du dépôt :
+
+1. Générer la clé une fois, la garder précieusement (perdue = plus de
+   mise à jour par-dessus, jamais) :
+
+   ```sh
+   keytool -genkeypair -v -keystore bruine-release.jks -alias bruine \
+     -keyalg RSA -keysize 2048 -validity 10000
+   base64 -w0 bruine-release.jks   # à coller en secret, voir ci-dessous
+   ```
+
+2. Dans le dépôt GitHub, Settings → Secrets and variables → Actions,
+   créer quatre secrets : `BRUINE_KEYSTORE_BASE64` (la sortie base64),
+   `BRUINE_KEYSTORE_PASSWORD`, `BRUINE_KEY_ALIAS` (`bruine`),
+   `BRUINE_KEY_PASSWORD`.
+
+3. Dans `.github/workflows/build.yml`, avant l'étape « Build APK
+   release », ajouter le décodage de la clé, et passer les variables à
+   l'étape de build :
+
+   ```yaml
+      - name: Décoder la clé de signature
+        env:
+          BRUINE_KEYSTORE_BASE64: ${{ secrets.BRUINE_KEYSTORE_BASE64 }}
+        run: echo "$BRUINE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/bruine-release.jks"
+
+      - name: Build APK release (clé stable)
+        env:
+          BRUINE_KEYSTORE_PATH: ${{ runner.temp }}/bruine-release.jks
+          BRUINE_KEYSTORE_PASSWORD: ${{ secrets.BRUINE_KEYSTORE_PASSWORD }}
+          BRUINE_KEY_ALIAS: ${{ secrets.BRUINE_KEY_ALIAS }}
+          BRUINE_KEY_PASSWORD: ${{ secrets.BRUINE_KEY_PASSWORD }}
+        run: flutter build apk --release
+   ```
+
+La première installation signée avec la clé stable exigera une dernière
+désinstallation de l'ancienne version (signature différente) ; ensuite,
+chaque nouvel APK s'installe par-dessus, données conservées. Le
+`versionCode` suit le `+N` de `version:` dans `pubspec.yaml`, à
+incrémenter à chaque version publiée.

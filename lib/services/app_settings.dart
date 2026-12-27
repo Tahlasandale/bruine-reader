@@ -74,12 +74,17 @@ class AppSettings {
       return v is num ? v.toDouble() : fallback;
     }
 
+    String? readString(String key) {
+      final v = map[key];
+      return v is String && v.isNotEmpty ? v : null;
+    }
+
     return const AppSettings().copyWith(
       globalVolume: readDouble('globalVolume', defaultGlobalVolume),
       pitch: readDouble('pitch', defaultPitch),
       speechRate: readDouble('speechRate', defaultSpeechRate),
-      voiceName: map['voiceName'] as String?,
-      voiceLocale: map['voiceLocale'] as String?,
+      voiceName: readString('voiceName'),
+      voiceLocale: readString('voiceLocale'),
     );
   }
 
@@ -104,7 +109,65 @@ class VoiceOption {
   final String name;
   final String locale;
 
-  bool get isFrench => locale.toLowerCase().startsWith('fr');
+  bool get isFrench => language == 'fr';
+
+  /// Code langue de la locale : 'fr-FR' et 'fr_FR' donnent 'fr'.
+  String get language => locale.toLowerCase().split(RegExp('[-_]')).first;
+
+  /// Langues présentes dans une liste de voix, français d'abord,
+  /// puis alphabétique. Pour le filtre de l'écran Paramètres.
+  static List<String> languagesOf(List<VoiceOption> voices) {
+    final languages = {for (final v in voices) v.language}.toList();
+    languages.sort((a, b) {
+      if (a == 'fr') return -1;
+      if (b == 'fr') return 1;
+      return a.compareTo(b);
+    });
+    return languages;
+  }
+
+  /// Filtre par langue ; null = toutes les langues.
+  static List<VoiceOption> filterByLanguage(
+    List<VoiceOption> voices,
+    String? language,
+  ) {
+    if (language == null) return voices;
+    return [
+      for (final v in voices)
+        if (v.language == language) v,
+    ];
+  }
+
+  /// Filtre par défaut : français si des voix françaises existent,
+  /// sinon toutes les langues.
+  static String? defaultLanguageFilter(List<VoiceOption> voices) =>
+      voices.any((v) => v.isFrench) ? 'fr' : null;
+
+  /// Phrase d'écoute dans la langue de la voix, pour juger la voix
+  /// sans la sélectionner. Repli anglais pour les langues non prévues.
+  String get sampleText => switch (language) {
+    'fr' =>
+      'Bonjour, ceci est un échantillon de la voix de Bruine, '
+          'avec la pluie en fond.',
+    'de' => 'Hallo, dies ist eine Hörprobe der Stimme von Bruine.',
+    'es' => 'Hola, esta es una muestra de la voz de Bruine.',
+    'it' => 'Ciao, questo è un campione della voce di Bruine.',
+    'pt' => 'Olá, esta é uma amostra da voz de Bruine.',
+    'nl' => 'Hallo, dit is een voorbeeld van de stem van Bruine.',
+    _ => 'Hello, this is a sample of the Bruine voice, with rain behind it.',
+  };
+
+  /// Nom de langue lisible pour les puces du filtre.
+  static String languageLabel(String code) => switch (code) {
+    'fr' => 'Français',
+    'en' => 'English',
+    'de' => 'Deutsch',
+    'es' => 'Español',
+    'it' => 'Italiano',
+    'pt' => 'Português',
+    'nl' => 'Nederlands',
+    _ => code.toUpperCase(),
+  };
 
   /// Parse la réponse brute de flutter_tts getVoices :
   /// liste de maps {name, locale, ...}. Ignore les entrées incomplètes,
@@ -138,22 +201,37 @@ class VoiceOption {
 }
 
 /// Persistance des réglages entre lancements (shared_preferences).
+///
+/// Schéma versionné pour les mises à jour de l'app : la v0 (builds
+/// d'avant le 27 décembre 2026) n'avait pas de clé de version, mêmes
+/// clés de valeurs. Le chargement est tolérant : clé absente, type
+/// inattendu ou schéma plus récent que ce build = valeurs par défaut
+/// pour ce qui n'est pas lisible, jamais de crash.
 class SettingsStore {
   static const _prefix = 'bruine.settings.';
+  static const schemaVersion = 1;
+  static const _versionKey = '${_prefix}schemaVersion';
 
   Future<AppSettings> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    return AppSettings.fromMap({
-      'globalVolume': prefs.getDouble('${_prefix}globalVolume'),
-      'pitch': prefs.getDouble('${_prefix}pitch'),
-      'speechRate': prefs.getDouble('${_prefix}speechRate'),
-      'voiceName': prefs.getString('${_prefix}voiceName'),
-      'voiceLocale': prefs.getString('${_prefix}voiceLocale'),
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // prefs.get() plutôt que getDouble()/getString() : ces derniers
+      // lèvent si une ancienne version a écrit un autre type.
+      return AppSettings.fromMap({
+        'globalVolume': prefs.get('${_prefix}globalVolume'),
+        'pitch': prefs.get('${_prefix}pitch'),
+        'speechRate': prefs.get('${_prefix}speechRate'),
+        'voiceName': prefs.get('${_prefix}voiceName'),
+        'voiceLocale': prefs.get('${_prefix}voiceLocale'),
+      });
+    } catch (_) {
+      return const AppSettings();
+    }
   }
 
   Future<void> save(AppSettings settings) async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_versionKey, schemaVersion);
     await prefs.setDouble('${_prefix}globalVolume', settings.globalVolume);
     await prefs.setDouble('${_prefix}pitch', settings.pitch);
     await prefs.setDouble('${_prefix}speechRate', settings.speechRate);

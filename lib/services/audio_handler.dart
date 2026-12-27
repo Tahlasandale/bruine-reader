@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/ambient_sound.dart';
 import '../models/document.dart';
 import 'app_settings.dart';
+import 'library_store.dart';
 import 'moodist_sounds.dart';
 import 'sleep_timer.dart';
 
@@ -27,6 +30,19 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
 
   final _positionController = StreamController<ReadingPosition>.broadcast();
   Stream<ReadingPosition> get positionStream => _positionController.stream;
+
+  final LibraryStore _libraryStore = LibraryStore();
+
+  /// Diffuse la position et la persiste dans la bibliothèque, pour
+  /// reprendre exactement là après fermeture ou mise à jour de l'app.
+  void _emitPosition() {
+    _positionController.add(_position);
+    final id = _document?.libraryId;
+    if (id != null) {
+      unawaited(_libraryStore.savePosition(id, _position).catchError((_) {}));
+    }
+  }
+
   ReadingPosition get position => _position;
   ReadingDocument? get document => _document;
   bool get isPlaying => _playing;
@@ -99,14 +115,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     await _tts.setVolume(settings.globalVolume);
     await _tts.setPitch(settings.pitch);
     await _tts.setSpeechRate(settings.speechRate);
-    if (settings.voiceName != null) {
-      await _tts.setVoice({
-        'name': settings.voiceName!,
-        'locale': settings.voiceLocale ?? 'fr-FR',
-      });
-    } else {
-      await _tts.setLanguage('fr-FR');
-    }
+    await _applyVoice(settings);
     _applyAmbientVolumes();
     await _settingsStore.save(settings);
   }
@@ -120,21 +129,38 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
-  /// Échantillon pour tester voix/pitch/vitesse/volume. Met la lecture
-  /// en pause d'abord si elle tournait.
-  Future<void> speakSample() async {
+  Future<void> _applyVoice(AppSettings settings) async {
+    await _applyVoice(settings);
+  }
+
+  /// Échantillon pour tester voix/pitch/vitesse/volume. Avec [voice],
+  /// écoute cette voix précise (phrase dans sa langue) sans la
+  /// sélectionner : la voix réglée est restaurée ensuite.
+  /// Met la lecture en pause d'abord si elle tournait.
+  Future<void> speakSample({VoiceOption? voice}) async {
     if (_playing) await pause();
     _generation++;
     await _tts.stop();
-    await _tts.speak(
-      'Bonjour, ceci est un échantillon de la voix de Bruine, '
-      'avec la pluie en fond.',
-    );
+    try {
+      if (voice != null) {
+        await _tts.setVoice({'name': voice.name, 'locale': voice.locale});
+        await _tts.speak(voice.sampleText);
+      } else {
+        await _applyVoice(_settings);
+        await _tts.speak(
+          'Bonjour, ceci est un échantillon de la voix de Bruine, '
+          'avec la pluie en fond.',
+        );
+      }
+    } finally {
+      await _applyVoice(_settings);
+    }
   }
 
   Future<void> init() async {
     await _tts.awaitSpeakCompletion(true);
     await applySettings(await _settingsStore.load());
+    await _restoreAmbient();
     _tts.setCompletionHandler(_onUtteranceComplete);
     _broadcastState();
   }
@@ -147,7 +173,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     await _tts.stop();
     _document = doc;
     _position = start;
-    _positionController.add(_position);
+    _emitPosition();
     mediaItem.add(
       MediaItem(
         id: doc.title,
@@ -198,7 +224,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     final sentence = _currentSentence;
     if (sentence == null || !_playing) return;
     final gen = ++_generation;
-    _positionController.add(_position);
+    _emitPosition();
     await _tts.speak(sentence.text);
     // Avec awaitSpeakCompletion(true), speak() rend la main à la fin de
     // l'utterance ; le completion handler avance, sauf génération périmée.
@@ -234,7 +260,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
     _position = ReadingPosition(chapter, sentence);
-    _positionController.add(_position);
+    _emitPosition();
     if (speak && _playing) _speakCurrent();
   }
 
@@ -257,7 +283,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     _generation++;
     await _tts.stop();
     _position = target;
-    _positionController.add(_position);
+    _emitPosition();
     if (autoplay) {
       await play();
     } else if (_playing) {
@@ -269,6 +295,49 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
       applySettings(_settings.copyWith(speechRate: rate));
 
   // --- Ambiance ---
+
+  // --- Persistance de l'ambiance (survit aux mises à jour) ---
+
+  static const _ambientActiveKey = 'bruine.ambient.active';
+  static const _ambientVolumesKey = 'bruine.ambient.volumes';
+
+  Future<void> _persistAmbient() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _ambientActiveKey,
+        _ambientPlayers.keys.toList(),
+      );
+      await prefs.setString(_ambientVolumesKey, jsonEncode(_ambientVolumes));
+    } catch (_) {}
+  }
+
+  Future<void> _restoreAmbient() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final volumes = prefs.get(_ambientVolumesKey);
+      if (volumes is String) {
+        final decoded = jsonDecode(volumes);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (k is String && v is num) {
+              _ambientVolumes[k] = v.toDouble().clamp(0.0, 1.0);
+            }
+          });
+        }
+      }
+      final active = prefs.get(_ambientActiveKey);
+      if (active is List) {
+        for (final sound in ambientCatalog) {
+          if (active.contains(sound.id)) {
+            try {
+              await setAmbient(sound, true);
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
 
   bool isAmbientActive(String soundId) => _ambientPlayers.containsKey(soundId);
   double ambientVolume(String soundId) => _ambientVolumes[soundId] ?? 0.5;
@@ -317,9 +386,11 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
       await _loadAmbientSource(player, sound);
       await player.setVolume(_effectiveAmbientVolume(sound.id));
       _ambientPlayers[sound.id] = player;
+      await _persistAmbient();
       if (_playing) await player.play();
     } else {
       final player = _ambientPlayers.remove(sound.id);
+      await _persistAmbient();
       await player?.stop();
       await player?.dispose();
     }
@@ -327,6 +398,7 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> setAmbientVolume(String soundId, double volume) async {
     _ambientVolumes[soundId] = volume;
+    await _persistAmbient();
     await _ambientPlayers[soundId]?.setVolume(_effectiveAmbientVolume(soundId));
   }
 
