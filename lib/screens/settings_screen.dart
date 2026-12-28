@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../services/app_settings.dart';
+import 'voices_screen.dart';
 
 /// Paramètres : volume global, pitch, vitesse, voix système.
 /// Chaque changement s'applique et se persiste immédiatement.
@@ -171,12 +172,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => _update(_settings.copyWith(speechRate: v)),
           ),
           _slider(
-            label: 'Hauteur de la voix (pitch)',
+            label: 'Hauteur de la voix (pitch, voix système seulement)',
             valueLabel: _settings.pitch.toStringAsFixed(2),
             value: _settings.pitch,
             min: AppSettings.minPitch,
             max: AppSettings.maxPitch,
             onChanged: (v) => _update(_settings.copyWith(pitch: v)),
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.record_voice_over),
+            title: const Text('Voix téléchargeables'),
+            subtitle: const Text(
+              'Modèles Piper et Kokoro hors ligne, aperçu avant '
+              'téléchargement, paliers selon le téléphone.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const VoicesScreen())),
           ),
           const Divider(),
           const ListTile(

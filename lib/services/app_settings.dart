@@ -9,6 +9,7 @@ class AppSettings {
     this.speechRate = defaultSpeechRate,
     this.voiceName,
     this.voiceLocale,
+    this.downloadedVoiceId,
   });
 
   static const defaultGlobalVolume = 1.0;
@@ -37,13 +38,23 @@ class AppSettings {
   final String? voiceName;
   final String? voiceLocale;
 
+  /// Voix téléchargée du catalogue sélectionnée (id du catalogue).
+  /// Null = voix système. Si le modèle a été supprimé, repli système.
+  final String? downloadedVoiceId;
+
+  /// Vitesse pour le moteur sherpa-onnx : 1.0 = normale, dérivée du
+  /// réglage flutter_tts (0.5 = normale sur Android).
+  double get sherpaSpeed => (speechRate / defaultSpeechRate).clamp(0.5, 2.0);
+
   AppSettings copyWith({
     double? globalVolume,
     double? pitch,
     double? speechRate,
     String? voiceName,
     String? voiceLocale,
+    String? downloadedVoiceId,
     bool clearVoice = false,
+    bool clearDownloadedVoice = false,
   }) {
     return AppSettings(
       globalVolume: (globalVolume ?? this.globalVolume).clamp(
@@ -57,6 +68,9 @@ class AppSettings {
       ),
       voiceName: clearVoice ? null : (voiceName ?? this.voiceName),
       voiceLocale: clearVoice ? null : (voiceLocale ?? this.voiceLocale),
+      downloadedVoiceId: clearDownloadedVoice
+          ? null
+          : (downloadedVoiceId ?? this.downloadedVoiceId),
     );
   }
 
@@ -66,6 +80,7 @@ class AppSettings {
     'speechRate': speechRate,
     'voiceName': voiceName,
     'voiceLocale': voiceLocale,
+    'downloadedVoiceId': downloadedVoiceId,
   };
 
   factory AppSettings.fromMap(Map<String, Object?> map) {
@@ -85,6 +100,7 @@ class AppSettings {
       speechRate: readDouble('speechRate', defaultSpeechRate),
       voiceName: readString('voiceName'),
       voiceLocale: readString('voiceLocale'),
+      downloadedVoiceId: readString('downloadedVoiceId'),
     );
   }
 
@@ -95,11 +111,18 @@ class AppSettings {
       other.pitch == pitch &&
       other.speechRate == speechRate &&
       other.voiceName == voiceName &&
-      other.voiceLocale == voiceLocale;
+      other.voiceLocale == voiceLocale &&
+      other.downloadedVoiceId == downloadedVoiceId;
 
   @override
-  int get hashCode =>
-      Object.hash(globalVolume, pitch, speechRate, voiceName, voiceLocale);
+  int get hashCode => Object.hash(
+    globalVolume,
+    pitch,
+    speechRate,
+    voiceName,
+    voiceLocale,
+    downloadedVoiceId,
+  );
 }
 
 /// Une voix système proposée par le moteur TTS.
@@ -223,6 +246,7 @@ class SettingsStore {
         'speechRate': prefs.get('${_prefix}speechRate'),
         'voiceName': prefs.get('${_prefix}voiceName'),
         'voiceLocale': prefs.get('${_prefix}voiceLocale'),
+        'downloadedVoiceId': prefs.get('${_prefix}downloadedVoiceId'),
       });
     } catch (_) {
       return const AppSettings();
@@ -235,6 +259,14 @@ class SettingsStore {
     await prefs.setDouble('${_prefix}globalVolume', settings.globalVolume);
     await prefs.setDouble('${_prefix}pitch', settings.pitch);
     await prefs.setDouble('${_prefix}speechRate', settings.speechRate);
+    if (settings.downloadedVoiceId == null) {
+      await prefs.remove('${_prefix}downloadedVoiceId');
+    } else {
+      await prefs.setString(
+        '${_prefix}downloadedVoiceId',
+        settings.downloadedVoiceId!,
+      );
+    }
     if (settings.voiceName == null) {
       await prefs.remove('${_prefix}voiceName');
       await prefs.remove('${_prefix}voiceLocale');

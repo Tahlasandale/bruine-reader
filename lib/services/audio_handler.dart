@@ -1,16 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:piper_phonemize/piper_phonemize.dart' as pp;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/ambient_sound.dart';
 import '../models/document.dart';
+import '../models/voice_catalog.dart';
 import 'app_settings.dart';
 import 'library_store.dart';
 import 'moodist_sounds.dart';
+import 'sherpa_voice.dart';
+import 'voice_models.dart';
 import 'sleep_timer.dart';
 
 /// Handler unique : possède le TTS et les lecteurs d'ambiance.
@@ -18,6 +23,19 @@ import 'sleep_timer.dart';
 /// qui distingue Bruine du combo @Voice + Atmosphere. Voir SPEC.md.
 class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
   final FlutterTts _tts = FlutterTts();
+
+  // --- Voix téléchargée (sherpa-onnx) ---
+  final VoiceModels voiceModels = VoiceModels();
+  final SherpaVoiceEngine _sherpa = SherpaVoiceEngine();
+  final AudioPlayer _voicePlayer = AudioPlayer();
+  CatalogVoice? _downloadedVoice;
+  bool get usingDownloadedVoice => _downloadedVoice != null;
+  CatalogVoice? get downloadedVoice => _downloadedVoice;
+
+  /// Phrase suivante pré-générée pendant la lecture de la courante.
+  Future<SynthesizedAudio>? _pregenerated;
+  String? _pregeneratedText;
+
   final Map<String, AudioPlayer> _ambientPlayers = {};
   final Map<String, double> _ambientVolumes = {};
 
@@ -116,8 +134,53 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     await _tts.setPitch(settings.pitch);
     await _tts.setSpeechRate(settings.speechRate);
     await _applyVoice(settings);
+    await _loadDownloadedVoice(settings);
+    _voicePlayer.setVolume(settings.globalVolume);
     _applyAmbientVolumes();
     await _settingsStore.save(settings);
+  }
+
+  /// Charge la voix téléchargée sélectionnée si son modèle est
+  /// présent ; sinon repli voix système (jamais d'écran bloqué).
+  Future<void> _loadDownloadedVoice(AppSettings settings) async {
+    final voice = catalogVoiceById(settings.downloadedVoiceId);
+    if (voice == null || !await voiceModels.isDownloaded(voice)) {
+      _downloadedVoice = null;
+      return;
+    }
+    try {
+      final dir = await voiceModels.voiceDir(voice);
+      final espeakDir = await pp.extractEspeakNgData();
+      await _sherpa.load(
+        voice: voice,
+        voiceDirPath: dir.path,
+        espeakDataDir: espeakDir,
+      );
+      _downloadedVoice = voice;
+    } catch (_) {
+      _downloadedVoice = null;
+    }
+  }
+
+  /// Synthèse directe par la voix téléchargée (échantillon, mesure
+  /// RTF du catalogue). Null si aucune voix chargée ou échec.
+  Future<SynthesizedAudio?> synthesizeDownloaded(String text) async {
+    if (_downloadedVoice == null) return null;
+    try {
+      return await _sherpa.synthesize(text, speed: _settings.sherpaSpeed);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Joue un audio synthétisé (échantillon catalogue) sur le lecteur
+  /// voix, volume global appliqué.
+  Future<void> playSynthesized(SynthesizedAudio audio) async {
+    if (_playing) await pause();
+    _generation++;
+    await _voicePlayer.setFilePath(await _writeTempWav(audio));
+    await _voicePlayer.setVolume(_settings.globalVolume);
+    await _voicePlayer.play();
   }
 
   /// Voix système disponibles, françaises d'abord.
@@ -148,9 +211,22 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
   /// sélectionner : la voix réglée est restaurée ensuite.
   /// Met la lecture en pause d'abord si elle tournait.
   Future<void> speakSample({VoiceOption? voice}) async {
+    if (voice == null && _downloadedVoice != null) {
+      final audio = await synthesizeDownloaded(
+        'Bonjour, ceci est un échantillon de la voix de Bruine, '
+        'avec la pluie en fond.',
+      );
+      if (audio != null) {
+        await playSynthesized(audio);
+        return;
+      }
+    }
     if (_playing) await pause();
     _generation++;
+    _pregenerated = null;
+    _pregeneratedText = null;
     await _tts.stop();
+    await _voicePlayer.stop();
     try {
       if (voice != null) {
         await _tts.setVoice({'name': voice.name, 'locale': voice.locale});
@@ -191,7 +267,10 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     ReadingPosition start = const ReadingPosition(0, 0),
   }) async {
     _generation++;
+    _pregenerated = null;
+    _pregeneratedText = null;
     await _tts.stop();
+    await _voicePlayer.stop();
     _document = doc;
     _position = start;
     _emitPosition();
@@ -230,7 +309,10 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> pause() async {
     _playing = false;
     _generation++;
+    _pregenerated = null;
+    _pregeneratedText = null;
     await _tts.stop();
+    await _voicePlayer.stop();
     await _pauseAmbient();
     _broadcastState();
   }
@@ -241,15 +323,78 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
     await super.stop();
   }
 
+  Sentence? _sentenceAt(ReadingPosition pos) {
+    final doc = _document;
+    if (doc == null || pos.chapterIndex >= doc.chapters.length) return null;
+    final chapter = doc.chapters[pos.chapterIndex];
+    if (pos.sentenceIndex >= chapter.sentences.length) return null;
+    return chapter.sentences[pos.sentenceIndex];
+  }
+
   Future<void> _speakCurrent() async {
     final sentence = _currentSentence;
     if (sentence == null || !_playing) return;
     final gen = ++_generation;
     _emitPosition();
+    if (_downloadedVoice != null) {
+      await _speakCurrentDownloaded(sentence, gen);
+      return;
+    }
     await _tts.speak(sentence.text);
     // Avec awaitSpeakCompletion(true), speak() rend la main à la fin de
     // l'utterance ; le completion handler avance, sauf génération périmée.
     if (gen != _generation) return;
+  }
+
+  /// Lecture par la voix téléchargée : synthèse phrase par phrase,
+  /// phrase suivante pré-générée pendant la lecture. Échec de
+  /// synthèse = repli voix système pour la suite.
+  Future<void> _speakCurrentDownloaded(Sentence sentence, int gen) async {
+    SynthesizedAudio audio;
+    try {
+      if (_pregeneratedText == sentence.text && _pregenerated != null) {
+        audio = await _pregenerated!;
+      } else {
+        audio = await _sherpa.synthesize(
+          sentence.text,
+          speed: _settings.sherpaSpeed,
+        );
+      }
+    } catch (_) {
+      _downloadedVoice = null;
+      if (gen == _generation && _playing) await _tts.speak(sentence.text);
+      return;
+    }
+    _pregenerated = null;
+    _pregeneratedText = null;
+    if (gen != _generation || !_playing) return;
+    // Pré-génération de la phrase suivante pendant la lecture.
+    final next = _sentenceAt(
+      ReadingPosition(_position.chapterIndex, _position.sentenceIndex + 1),
+    );
+    if (next != null) {
+      _pregeneratedText = next.text;
+      _pregenerated = _sherpa
+          .synthesize(next.text, speed: _settings.sherpaSpeed)
+          .catchError((Object _) => throw StateError('pré-génération'));
+    }
+    await _voicePlayer.setFilePath(await _writeTempWav(audio));
+    await _voicePlayer.setVolume(_settings.globalVolume);
+    if (gen != _generation || !_playing) return;
+    await _voicePlayer.play();
+    await _voicePlayer.processingStateStream.firstWhere(
+      (state) => state == ProcessingState.completed,
+    );
+    if (gen != _generation || !_playing) return;
+    _advance(1, speak: true);
+  }
+
+  /// WAV temporaire pour just_audio (évite l'API expérimentale
+  /// StreamAudioSource). Un seul fichier, écrasé à chaque phrase.
+  Future<String> _writeTempWav(SynthesizedAudio audio) async {
+    final file = File('${Directory.systemTemp.path}/bruine_voice_sentence.wav');
+    await file.writeAsBytes(audio.toWavBytes(), flush: true);
+    return file.path;
   }
 
   void _onUtteranceComplete() {
@@ -288,21 +433,30 @@ class BruineAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> skipToNext() async {
     _generation++;
+    _pregenerated = null;
+    _pregeneratedText = null;
     await _tts.stop();
+    await _voicePlayer.stop();
     _advance(1, speak: _playing);
   }
 
   @override
   Future<void> skipToPrevious() async {
     _generation++;
+    _pregenerated = null;
+    _pregeneratedText = null;
     await _tts.stop();
+    await _voicePlayer.stop();
     _advance(-1, speak: _playing);
   }
 
   /// Démarrer la lecture à une phrase précise (tap dans le texte, sommaire).
   Future<void> jumpTo(ReadingPosition target, {bool autoplay = true}) async {
     _generation++;
+    _pregenerated = null;
+    _pregeneratedText = null;
     await _tts.stop();
+    await _voicePlayer.stop();
     _position = target;
     _emitPosition();
     if (autoplay) {

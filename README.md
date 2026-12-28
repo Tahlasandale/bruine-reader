@@ -53,6 +53,45 @@ embarquées. Correspondances : pluie → `rain/light-rain.mp3`, vagues →
 `places/cafe.mp3`, nuit → `animals/crickets.mp3`, train →
 `transport/inside-a-train.mp3`.
 
+## Voix téléchargeables (Piper, Kokoro)
+
+Depuis **Paramètres → Voix téléchargeables**, catalogue de modèles
+vocaux hors ligne, moteur
+[sherpa-onnx](https://pub.dev/packages/sherpa_onnx) (package Flutter
+officiel, Apache-2.0) dans un isolate dédié, phonémisation française
+par [piper_phonemize](https://pub.dev/packages/piper_phonemize)
+(espeak-ng embarqué, **GPL-3.0** : l'app qui distribue ce binaire
+doit respecter la GPL). Aperçu audio en streaming avant
+téléchargement quand un sample officiel existe, téléchargement à la
+demande avec progression, stockage dans le dossier documents
+(`voices/<bundle>/`), suppression possible, usage hors ligne ensuite.
+Après le premier téléchargement, Bruine mesure le facteur temps réel
+(RTF = temps de synthèse / durée audio) sur l'appareil et avertit si
+RTF ≥ 0,8, trop lent pour pré-générer la phrase suivante pendant la
+lecture. La lecture pré-génère la phrase suivante ; pause synchronisée
+et minuteur de sommeil inchangés ; repli voix système si aucun modèle
+ou en cas d'échec de synthèse. Vitesse et volume global s'appliquent ;
+le pitch ne s'applique qu'à la voix système.
+
+| Voix | Palier | Archive | Aperçu | Licence |
+|---|---|---|---|---|
+| Piper siwis-medium (femme) | Léger | 64 Mo | oui | CC BY 4.0 |
+| Piper upmc-medium (femme) | Léger | 77 Mo | oui | voir MODEL_CARD |
+| Piper tom-medium (homme) | Léger | 64 Mo | oui | AGPLv3 |
+| Piper gilles-low (homme) | Léger | 64 Mo | non | voir MODEL_CARD |
+| Kokoro-82M int8 ff_siwis (femme) | Qualité | 126 Mo | non | Apache-2.0 |
+
+Bundles depuis les releases sherpa-onnx `tts-models`
+(`vits-piper-fr_FR-*.tar.bz2`, `kokoro-int8-multi-lang-v1_0.tar.bz2`),
+URLs et tailles vérifiées le 28 décembre 2026 ; `fr_FR-mls-medium`
+répond 404 dans ces releases, absent du catalogue. Aperçus Piper :
+samples officiels rhasspy.github.io/piper-samples. Bruine ne
+redistribue aucun modèle : téléchargement depuis la source, usage
+personnel. L'extraction saute `espeak-ng-data/` du bundle,
+piper_phonemize embarque ses propres données. Support français de
+Kokoro via phonémisation espeak : non officiel côté sherpa-onnx
+(anglais/chinois annoncés), à valider sur l'appareil.
+
 ## Crédits et licences
 
 - [Moodist](https://github.com/remvze/moodist) : code sous licence MIT,
@@ -71,8 +110,8 @@ embarquées. Correspondances : pluie → `rain/light-rain.mp3`, vagues →
   dépend du moteur). Pas de surlignage mot à mot.
 - EPUB et texte collé seulement ; pas de PDF, pas d'article par URL.
 - Le découpage en phrases a des limites documentées dans SPEC.md.
-- Aucune voix embarquée : qualité = celle du moteur TTS du téléphone.
-  Installer Sherpa-ONNX avec une voix Piper française améliore nettement.
+- Aucune voix embarquée dans l'APK : voix système par défaut, ou
+  modèle Piper/Kokoro téléchargé depuis le catalogue (voir ci-dessus).
 
 ## Mises à jour sans casse
 
