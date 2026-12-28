@@ -24,6 +24,7 @@ class _VoicesScreenState extends State<VoicesScreen> {
   String _phase = '';
   String? _previewingId;
   String? _error;
+  String? _errorDetail;
 
   @override
   void initState() {
@@ -59,6 +60,7 @@ class _VoicesScreenState extends State<VoicesScreen> {
     setState(() {
       _previewingId = voice.id;
       _error = null;
+      _errorDetail = null;
     });
     try {
       await _previewPlayer.setUrl(url);
@@ -73,11 +75,16 @@ class _VoicesScreenState extends State<VoicesScreen> {
   }
 
   Future<void> _download(CatalogVoice voice) async {
+    // Un seul téléchargement à la fois, toutes voix confondues :
+    // sans cette garde, lancer une voix B réactivait le bouton de
+    // la voix A en cours (bug du 28 décembre 2026).
+    if (_busyVoiceId != null) return;
     setState(() {
       _busyVoiceId = voice.id;
       _progress = 0;
       _phase = 'Téléchargement';
       _error = null;
+      _errorDetail = null;
     });
     try {
       await audioHandler.voiceModels.download(
@@ -93,9 +100,16 @@ class _VoicesScreenState extends State<VoicesScreen> {
       await _refresh();
       await _measureRtf(voice);
     } catch (e) {
-      if (mounted) setState(() => _error = 'Téléchargement échoué : $e');
-    } finally {
       if (mounted) {
+        setState(() {
+          _error =
+              'Téléchargement échoué. Vérifiez la connexion, '
+              'puis réessayez.';
+          _errorDetail = '$e';
+        });
+      }
+    } finally {
+      if (mounted && _busyVoiceId == voice.id) {
         setState(() {
           _busyVoiceId = null;
           _progress = null;
@@ -147,6 +161,7 @@ class _VoicesScreenState extends State<VoicesScreen> {
   Widget _voiceTile(CatalogVoice voice) {
     final downloaded = _downloaded.contains(voice.id);
     final busy = _busyVoiceId == voice.id;
+    final anyBusy = _busyVoiceId != null;
     final selected = audioHandler.settings.downloadedVoiceId == voice.id;
     final rtf = _rtf[voice.id];
     return Card(
@@ -199,13 +214,13 @@ class _VoicesScreenState extends State<VoicesScreen> {
                           : Icons.play_circle_outline,
                     ),
                     label: const Text('Écouter l\'aperçu'),
-                    onPressed: busy ? null : () => _preview(voice),
+                    onPressed: anyBusy ? null : () => _preview(voice),
                   ),
                 if (!downloaded)
                   FilledButton.icon(
                     icon: const Icon(Icons.download),
                     label: Text('Télécharger (${voice.sizeLabel})'),
-                    onPressed: busy ? null : () => _download(voice),
+                    onPressed: anyBusy ? null : () => _download(voice),
                   ),
                 if (downloaded && !selected)
                   FilledButton.icon(
@@ -222,7 +237,7 @@ class _VoicesScreenState extends State<VoicesScreen> {
                   OutlinedButton.icon(
                     icon: const Icon(Icons.delete_outline),
                     label: const Text('Supprimer'),
-                    onPressed: busy ? null : () => _delete(voice),
+                    onPressed: anyBusy ? null : () => _delete(voice),
                   ),
               ],
             ),
@@ -257,6 +272,12 @@ class _VoicesScreenState extends State<VoicesScreen> {
                 color: Theme.of(context).colorScheme.error,
               ),
               title: Text(_error!),
+              subtitle: _errorDetail == null
+                  ? null
+                  : Text(
+                      _errorDetail!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
             ),
           RadioGroup<bool>(
             groupValue: usingSystem,

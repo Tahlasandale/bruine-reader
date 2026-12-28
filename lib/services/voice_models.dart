@@ -16,11 +16,25 @@ import '../models/voice_catalog.dart';
 /// dans un isolate (plusieurs dizaines de Mo), en sautant
 /// `espeak-ng-data/` (voir [shouldExtractBundleFile]).
 class VoiceModels {
-  VoiceModels({Future<Directory> Function()? directoryProvider})
-    : _directoryProvider =
-          directoryProvider ?? getApplicationDocumentsDirectory;
+  VoiceModels({
+    Future<Directory> Function()? directoryProvider,
+    http.Client Function()? clientFactory,
+  }) : _directoryProvider =
+           directoryProvider ?? getApplicationDocumentsDirectory,
+       _clientFactory = clientFactory ?? http.Client.new;
 
   final Future<Directory> Function() _directoryProvider;
+  final http.Client Function() _clientFactory;
+
+  /// Téléchargements en cours, par identifiant de voix. Statique :
+  /// la garde vaut même entre deux instances de [VoiceModels].
+  /// Un second appel pour la même voix rejoint le téléchargement
+  /// en cours au lieu d'en lancer un concurrent qui supprimerait
+  /// le dossier temporaire du premier (bug du 28 décembre 2026 :
+  /// PathNotFoundException sur bundle.tar.bz2).
+  static final Map<String, Future<void>> _inFlight = {};
+
+  static int _attemptCounter = 0;
 
   Future<Directory> voiceDir(CatalogVoice voice) async {
     final base = await _directoryProvider();
@@ -50,18 +64,48 @@ class VoiceModels {
   /// 0..1 du téléchargement, puis 1.0 pendant l'extraction.
   /// Écrit dans un dossier temporaire puis renomme : un échec ne
   /// laisse jamais une voix à moitié installée.
+  ///
+  /// Un seul téléchargement à la fois par voix : un appel pendant
+  /// qu'un téléchargement de la même voix est en cours le rejoint
+  /// (même résultat, même erreur éventuelle ; son [onProgress]
+  /// n'est pas appelé).
   Future<void> download(
+    CatalogVoice voice, {
+    void Function(double fraction, String phase)? onProgress,
+  }) {
+    final running = _inFlight[voice.id];
+    if (running != null) return running;
+    final future = _downloadOnce(voice, onProgress: onProgress);
+    _inFlight[voice.id] = future;
+    // Libère la garde à la fin, sans avaler l'erreur pour l'appelant.
+    future.then(
+      (_) {
+        _inFlight.remove(voice.id);
+      },
+      onError: (_) {
+        _inFlight.remove(voice.id);
+      },
+    );
+    return future;
+  }
+
+  Future<void> _downloadOnce(
     CatalogVoice voice, {
     void Function(double fraction, String phase)? onProgress,
   }) async {
     final dir = await voiceDir(voice);
-    final tmpDir = Directory('${dir.path}.part');
-    if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    // Dossier temporaire unique par tentative : aucun nettoyage ne
+    // peut toucher le dossier d'une autre tentative.
+    final attempt = ++_attemptCounter;
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final tmpDir = Directory('${dir.path}.part-$pid-$attempt-$stamp');
     await tmpDir.create(recursive: true);
     final archiveFile = File('${tmpDir.path}/bundle.tar.bz2');
+    await archiveFile.create(recursive: true);
+    final client = _clientFactory();
     try {
       final request = http.Request('GET', Uri.parse(voice.downloadUrl));
-      final response = await http.Client()
+      final response = await client
           .send(request)
           .timeout(const Duration(minutes: 2));
       if (response.statusCode != 200) {
@@ -73,14 +117,34 @@ class VoiceModels {
       final total = response.contentLength ?? voice.downloadBytes;
       var received = 0;
       final sink = archiveFile.openWrite();
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          onProgress?.call(received / total, 'Téléchargement');
+      Object? writeError;
+      StackTrace? writeTrace;
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            onProgress?.call(received / total, 'Téléchargement');
+          }
         }
+        await sink.flush();
+      } catch (e, st) {
+        writeError = e;
+        writeTrace = st;
       }
-      await sink.close();
+      // Ferme le sink et propage son erreur si l'écriture n'en a
+      // pas déjà produit une (openWrite est paresseux : l'échec
+      // d'ouverture ne remonte que via done).
+      try {
+        await sink.close();
+        await sink.done;
+      } catch (e, st) {
+        writeError ??= e;
+        writeTrace ??= st;
+      }
+      if (writeError != null) {
+        Error.throwWithStackTrace(writeError, writeTrace!);
+      }
       if (received < voice.downloadBytes ~/ 2) {
         throw const FormatException('Archive trop petite, douteuse');
       }
@@ -95,6 +159,7 @@ class VoiceModels {
       await dir.parent.create(recursive: true);
       await source.rename(dir.path);
     } finally {
+      client.close();
       if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
     }
     if (!await isDownloaded(voice)) {
@@ -103,6 +168,9 @@ class VoiceModels {
   }
 
   Future<void> delete(CatalogVoice voice) async {
+    if (_inFlight.containsKey(voice.id)) {
+      throw StateError('Téléchargement en cours pour ${voice.label}');
+    }
     final dir = await voiceDir(voice);
     if (await dir.exists()) await dir.delete(recursive: true);
     await clearMeasuredRtf(voice);
